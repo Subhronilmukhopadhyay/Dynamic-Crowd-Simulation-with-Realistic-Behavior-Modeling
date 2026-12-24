@@ -60,7 +60,7 @@ The project is divided into the following main components:
 ### GNN + Transformer for Trajectory Prediction
 
 - **GNN Module:**  
-  Uses Graph Convolutional Networks (GCNConv layers) to capture spatial relationships between pedestrians. Each node represents a pedestrian, and edges represent proximity.
+  Uses Graph Convolutional Networks (GCNConv layers) to capture spatial relationships between pedestrians. Each node represents a pedestrian, and every pedestrian in a frame is connected to all the others. A skip connection keeps each pedestrian's own features, which the graph layers would otherwise average out.
   
 - **Transformer Module:**  
   Processes the sequence of spatial features (one per time step) using self-attention. This captures the temporal evolution of the crowd.
@@ -95,10 +95,7 @@ The project is divided into the following main components:
   Data is grouped by agent and segmented into fixed-length windows.
   
 - **Graph Construction:**  
-  For each frame, spatial graphs are built where nodes represent pedestrians and edges are formed based on distance thresholds.
-
-- **Positional Encoding:**  
-  Positional encodings are generated and concatenated with pedestrian features before being fed to the Transformer.
+  For each frame, spatial graphs are built where nodes represent pedestrians and every pair of pedestrians is connected.
 
 ## Training
 
@@ -157,8 +154,9 @@ Goals are easy to reach in this scene, so the success rate alone says little. Wh
 
 1. **Clone the Repository:**
    ```bash
-   git clone https://github.com/Subhronilmukhopadhyay/dynamic-crowd-simulation.git
-   cd dynamic-crowd-simulation
+   git clone https://github.com/Subhronilmukhopadhyay/Dynamic-Crowd-Simulation-with-Realistic-Behavior-Modeling.git
+   cd Dynamic-Crowd-Simulation-with-Realistic-Behavior-Modeling
+   ```
 
 ## Dependencies
 
