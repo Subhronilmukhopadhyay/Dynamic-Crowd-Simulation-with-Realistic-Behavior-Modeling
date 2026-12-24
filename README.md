@@ -23,7 +23,7 @@ This project presents a framework for simulating dynamic crowds with realistic b
 ## Introduction
 
 This project aims to create a realistic simulation of crowd behavior by modeling pedestrian trajectories and then using these predictions to inform the navigation of an autonomous agent. The system integrates two primary components:
-1. **Trajectory Prediction:** A hybrid GNN+Transformer network estimates the positions of the pedestrians in each time window. It does not forecast future positions yet (see [Results](#results)).
+1. **Trajectory Prediction:** A hybrid GNN+Transformer network sees the last 3.2 s of every pedestrian and forecasts where they will walk in the next 4.8 s.
 2. **Reinforcement Learning:** A PPO agent is trained to navigate safely through the crowd, reaching designated destinations while avoiding obstacles.
 
 ## Dataset
@@ -50,9 +50,9 @@ The primary goal is to simulate a dynamic crowd and train an AI agent to navigat
 ## Approach Overview
 
 The project is divided into the following main components:
-1. **Data Preprocessing:** Extract and normalize pedestrian trajectories from OBSMAT, build spatial graphs, and generate sequence windows.
-2. **Trajectory Prediction Model:** A hybrid model combining a GNN and a Transformer estimates pedestrian positions over a time window.
-3. **Reinforcement Learning Agent:** A PPO agent uses the predicted pedestrian trajectories to learn a navigation policy.
+1. **Data Preprocessing:** Extract pedestrian trajectories from OBSMAT, build spatial graphs, and split them into past (input) and future (target).
+2. **Trajectory Prediction Model:** A hybrid model combining a GNN and a Transformer forecasts pedestrian positions from their past.
+3. **Reinforcement Learning Agent:** A PPO agent uses the forecast pedestrian trajectories to learn a navigation policy.
 4. **Integration and Visualization:** The trained model is integrated with a simulation environment and overlaid on video (e.g., `seq_eth.avi`) for visual validation.
 
 ## Model Architecture
@@ -60,18 +60,18 @@ The project is divided into the following main components:
 ### GNN + Transformer for Trajectory Prediction
 
 - **GNN Module:**  
-  Uses Graph Convolutional Networks (GCNConv layers) to capture spatial relationships between pedestrians. Each node represents a pedestrian, and every pedestrian in a frame is connected to all the others. A skip connection keeps each pedestrian's own features, which the graph layers would otherwise average out.
+  Uses Graph Convolutional Networks (GCNConv layers) to capture spatial relationships between pedestrians. Each node represents a pedestrian, and every pedestrian in a frame is connected to all the others, with more weight for people close by. A skip connection keeps each pedestrian's own features, which the graph layers would otherwise average out.
   
 - **Transformer Module:**  
   Processes the sequence of spatial features (one per time step) using self-attention. This captures the temporal evolution of the crowd.
 
 - **Output:**  
-  The combined model outputs pedestrian positions and velocities for the same time window it is given.
+  The next 12 positions (4.8 s) of each pedestrian, as a correction to walking on at constant velocity.
 
 ### PPO for Agent Navigation
 
 - **State:**  
-  The agent observes its own 2D position, the vector to its goal, and the direction, closeness and velocity of the 6 nearest pedestrians within 5 m (as output by the GNN+Transformer).
+  The agent observes its own 2D position, the vector to its goal, and the direction and closeness of the 6 nearest pedestrians within 5 m: where they are now, and where the GNN+Transformer forecasts them to be in 0.4, 1.2 and 2.4 s.
   
 - **Action:**  
   A continuous 2D velocity command. One step is 0.4 s and moves the agent at most 0.7 m, a brisk walking speed.
@@ -89,10 +89,10 @@ The project is divided into the following main components:
 ## Preprocessing
 
 - **Data Loading:**  
-  The OBSMAT file is read and relevant columns (frame, pedestrian_ID, pos_x, pos_y, etc.) are extracted and normalized.
+  The OBSMAT file is read and the frame, pedestrian_ID, pos_x and pos_y columns are extracted. The velocities in the file are not used, because they are computed from the next position too and would leak the future into the input. Velocity is computed from past positions instead.
   
 - **Trajectory Extraction:**  
-  Data is grouped by agent and segmented into fixed-length windows.
+  For each annotated frame, the last 8 steps (3.2 s) of everybody present are the input and the next 12 steps (4.8 s) the target.
   
 - **Graph Construction:**  
   For each frame, spatial graphs are built where nodes represent pedestrians and every pair of pedestrians is connected.
@@ -100,7 +100,7 @@ The project is divided into the following main components:
 ## Training
 
 - **Trajectory Model Training:**  
-  The GNN+Transformer model is trained to reproduce the pedestrian trajectories in each window, and is evaluated with metrics like Average Displacement Error (ADE) and Final Displacement Error (FDE).
+  The GNN+Transformer model is trained on the first 80% of the recording to forecast future positions, and is evaluated on the last 20% with Average Displacement Error (ADE) and Final Displacement Error (FDE).
 
 - **PPO Agent Training:**  
   The environment is wrapped (with DummyVecEnv and VecNormalize, which normalizes only the rewards), and the PPO agent is trained on the first 80% of the recording.  
@@ -112,28 +112,40 @@ The project is divided into the following main components:
   The PPO agent is evaluated on the last 20% of the recording by how often it reaches its goal and how often it bumps into a real (annotated) pedestrian. A walker that goes straight to the goal is the reference.
   
 - **Video Overlay:**  
-  The agent, its path, the goal and the pedestrians are drawn on the original video (`seq_eth.avi`). In each run the agent crosses the frame from one end to the other. The notebook saves the result as `simulation_overlay.mp4`.
+  The agent, its path, the goal, the pedestrians and their forecasts are drawn on the original video (`seq_eth.avi`). In each run the agent crosses the frame from one end to the other. The notebook saves the result as `simulation_overlay.mp4`.
   
 - **Mapping Check:**  
   `H.txt` maps image points, stored as (row, column), to world coordinates. Drawing on the video therefore uses the inverse of the matrix and swaps the result to (x, y). The notebook checks this by circling the annotated pedestrians on a video frame.
 
 ### Results
 
-500 runs per row, on the part of the recording the PPO agent was not trained on:
+**Forecasting**, 4.8 s ahead, on the last 20% of the recording:
+
+| Forecast | ADE | FDE |
+|---|---|---|
+| **GNN + Transformer** | 0.52 m | 1.07 m |
+| Constant velocity, averaged over 1.2 s | 0.57 m | 1.16 m |
+| Constant velocity, last step | 0.70 m | 1.39 m |
+| Standing still | 3.32 m | 6.01 m |
+
+**Navigation**, 500 runs per row, on the same unseen part:
 
 | Start | Policy | Reached goal | Bumped into someone | Touched a wall |
 |---|---|---|---|---|
-| Random | **Trained agent** | 99.6% | 17.0% | 6.0% |
-| Random | Straight line | 100% | 31.2% | 0% |
-| Random | Random moves | 0.8% | 58.8% | 16.0% |
-| Centre | **Trained agent** | 100% | 9.0% | 5.6% |
-| Centre | Straight line | 100% | 20.2% | 0% |
-| Centre | Random moves | 1.4% | 45.4% | 1.2% |
+| Random | **Trained agent** | 99.6% | 14.8% | 12.0% |
+| Random | Straight line | 100% | 29.4% | 0.4% |
+| Random | Random moves | 0.6% | 57.6% | 14.6% |
+| Centre | **Trained agent** | 99.4% | 3.8% | 13.2% |
+| Centre | Straight line | 100% | 18.4% | 0% |
+| Centre | Random moves | 1.2% | 45.4% | 1.6% |
 
-Goals are easy to reach in this scene, so the success rate alone says little. What the agent learned is to avoid people: it bumps into someone about half as often as the straight-line walker.
+Goals are easy to reach in this scene, so the success rate alone says little. What the agent learned is to avoid people: from random starts it bumps into someone about half as often as the straight-line walker.
 
 **Limitations**
-- The GNN+Transformer reproduces the positions it is given, to within 0.10 m on average. It does not forecast future positions, and it was trained on the whole recording.
+- The forecasts are only slightly better than the best constant-velocity reference (about 8%), because people in this scene mostly walk straight. The graph part adds little: without it the ADE was 0.54 m instead of 0.53 m (two training runs each).
+- The forecasts do not clearly help the agent. Over four training runs it bumped into someone in 13.8% of test runs with forecasts and 15.4% when it only saw current positions, while single runs varied from 10% to 17%.
+- The agent touches walls more often than a straight-line walker.
+- The pedestrians follow the recording, so they do not react to the agent.
 - The obstacle map only marks walls, so the agent may walk over the snow that real pedestrians avoid.
 
 ## Challenges and Solutions
